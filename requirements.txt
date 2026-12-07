@@ -1,0 +1,17 @@
+
+streamlit
+openai
+google-api-python-client
+google-auth
+google-auth-oauthlib
+google-auth-httplib2
+python-dotenv
+pydantic
+pydantic-settings
+requests
+dnspython
+tldextract
+beautifulsoup4
+sqlalchemy
+pandas
+pytest
