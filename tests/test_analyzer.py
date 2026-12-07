@@ -1,7 +1,63 @@
-
 import pytest
-
+from models.ai_triage import AITriageResult
 from core.analyzer import PhishingAnalyzer
+
+def test_ai_is_disabled_by_default():
+    result = PhishingAnalyzer.analyze(
+        "From: test@example.com\n"
+        "Subject: Test\n\n"
+        "Hello."
+    )
+
+    assert result["ai_triage"] is None
+    assert result["ai_triage_status"] == "not_requested"
+
+
+def test_ai_triage_success():
+    class FakeAITriage:
+        def analyze(self, report):
+            return AITriageResult(
+                summary="Suspicious email detected.",
+                threat_category="phishing",
+                confidence="high",
+                suspicious_indicators=["Suspicious sender"],
+                recommended_actions=["Investigate the sender"],
+                limitations=["No attachment analysis performed"],
+            )
+
+    result = PhishingAnalyzer.analyze(
+        "From: test@example.com\n"
+        "Subject: Verify Account\n\n"
+        "Please verify your account.",
+        include_ai=True,
+        ai_triage=FakeAITriage(),
+    )
+
+    assert result["ai_triage_status"] == "completed"
+    assert result["ai_triage"]["threat_category"] == "phishing"
+
+    # AI must not replace the deterministic risk score.
+    assert isinstance(result["risk"]["score"], int)
+
+
+def test_ai_failure_preserves_deterministic_analysis():
+    class FailingAITriage:
+        def analyze(self, report):
+            raise RuntimeError("Simulated API failure")
+
+    result = PhishingAnalyzer.analyze(
+        "From: test@example.com\n"
+        "Subject: Test\n\n"
+        "Hello.",
+        include_ai=True,
+        ai_triage=FailingAITriage(),
+    )
+
+    assert result["ai_triage"] is None
+    assert result["ai_triage_status"] == "failed"
+    assert "risk" in result
+    assert "headers" in result
+    assert "urls" in result
 
 
 def test_complete_phishing_analysis():
@@ -22,12 +78,9 @@ Verify your account here: http://192.168.1.10/login
     result = PhishingAnalyzer.analyze(raw_email)
 
     assert result["email"]["subject"] == "Urgent Account Verification"
-
     assert result["headers"]["sender_mismatch"] is True
-
     assert result["urls"]["url_count"] == 1
     assert result["urls"]["suspicious_count"] == 1
-
     assert result["risk"]["score"] == 75
     assert result["risk"]["risk_level"] == "Critical"
 
