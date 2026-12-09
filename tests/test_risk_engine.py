@@ -11,6 +11,7 @@ def test_low_risk_email():
         "dmarc": "pass",
         "sender_mismatch": False,
         "missing_message_id": False,
+        "authentication_results_trusted": True
     }
 
     urls = {"urls": []}
@@ -28,6 +29,7 @@ def test_high_risk_email():
         "dmarc": "fail",
         "sender_mismatch": True,
         "missing_message_id": False,
+        "authentication_results_trusted": True
     }
 
     urls = {"urls": []}
@@ -45,6 +47,7 @@ def test_suspicious_url_scoring():
         "dmarc": "pass",
         "sender_mismatch": False,
         "missing_message_id": False,
+        "authentication_results_trusted": True
     }
 
     urls = {
@@ -70,6 +73,7 @@ def test_score_is_capped_at_100():
         "spf": "fail",
         "dkim": "fail",
         "dmarc": "fail",
+        "authentication_results_trusted": True,
         "sender_mismatch": True,
         "missing_message_id": True,
     }
@@ -90,8 +94,6 @@ def test_score_is_capped_at_100():
 
     assert result["score"] == 100
     assert result["risk_level"] == "Critical"
-
-
 def test_invalid_input():
     with pytest.raises(TypeError):
         RiskEngine.calculate(None, {})
@@ -100,3 +102,34 @@ def test_invalid_input():
 def test_invalid_url_results():
     with pytest.raises(ValueError):
         RiskEngine.calculate({}, {"urls": "invalid"})
+
+def test_untrusted_authentication_failures_do_not_affect_score():
+    headers = {
+        "spf": "fail",
+        "dkim": "fail",
+        "dmarc": "fail",
+        "authentication_results_trusted": False,
+        "sender_mismatch": False,
+        "missing_message_id": False,
+    }
+
+    result = RiskEngine.calculate(headers, {"urls": []})
+
+    assert result["score"] == 0
+    assert result["findings"] == []
+
+
+def test_trusted_authentication_failures_affect_score():
+    headers = {
+        "spf": "fail",
+        "dkim": "fail",
+        "dmarc": "fail",
+        "authentication_results_trusted": True,
+        "sender_mismatch": False,
+        "missing_message_id": False,
+    }
+
+    result = RiskEngine.calculate(headers, {"urls": []})
+
+    assert result["score"] == 40
+    assert result["risk_level"] == "Medium"

@@ -47,15 +47,17 @@ class RiskEngine:
                 "points": points,
             })
 
-        # Header analysis
-        if header_results.get("spf") == "fail":
-            add_finding("spf_fail", "SPF authentication failed.")
+        if header_results.get("authentication_results_trusted") is True:
 
-        if header_results.get("dkim") == "fail":
-            add_finding("dkim_fail", "DKIM authentication failed.")
+            if header_results.get("spf") == "fail":
+                add_finding("spf_fail", "SPF authentication failed.")
 
-        if header_results.get("dmarc") == "fail":
-            add_finding("dmarc_fail", "DMARC authentication failed.")
+            if header_results.get("dkim") == "fail":
+                add_finding("dkim_fail", "DKIM authentication failed.")
+
+            if header_results.get("dmarc") == "fail":
+                add_finding("dmarc_fail", "DMARC authentication failed.")
+
 
         if header_results.get("sender_mismatch"):
             add_finding(

@@ -20,8 +20,11 @@ class HeaderAnalyzer:
 
     @staticmethod
     def _extract_authentication_result(headers, mechanism):
-        """Extract SPF, DKIM, or DMARC result from authentication headers."""
-        pattern = rf"\b{mechanism}\s*=\s*(pass|fail|softfail|neutral|none|temperror|permerror)"
+        """Extract SPF, DKIM, or DMARC results from authentication headers."""
+        pattern = (
+            rf"\b{mechanism}\s*=\s*"
+            r"(pass|fail|softfail|neutral|none|temperror|permerror)"
+        )
 
         for header in headers:
             match = re.search(pattern, header, re.IGNORECASE)
@@ -60,6 +63,9 @@ class HeaderAnalyzer:
         dkim = cls._extract_authentication_result(auth_values, "dkim")
         dmarc = cls._extract_authentication_result(auth_values, "dmarc")
 
+        # Raw email headers are not trusted by themselves.
+        authentication_results_trusted = False
+
         findings = []
 
         if not sender_address:
@@ -71,21 +77,33 @@ class HeaderAnalyzer:
         sender_mismatch = False
 
         if sender_address and reply_address:
-            sender_mismatch = sender_address.lower() != reply_address.lower()
+            sender_mismatch = (
+                sender_address.lower() != reply_address.lower()
+            )
 
             if sender_mismatch:
                 findings.append(
                     "Reply-To address differs from the sender address."
                 )
 
-        if spf == "fail":
-            findings.append("SPF authentication failed.")
+        # Preserve authentication observations, but clearly label
+        # their provenance as unverified.
+        if authentication_headers:
+            findings.append(
+                "Authentication-Results header detected, but its "
+                "provenance is unverified."
+            )
 
-        if dkim == "fail":
-            findings.append("DKIM authentication failed.")
-
-        if dmarc == "fail":
-            findings.append("DMARC authentication failed.")
+            for mechanism, result in (
+                ("SPF", spf),
+                ("DKIM", dkim),
+                ("DMARC", dmarc),
+            ):
+                if result == "fail":
+                    findings.append(
+                        f"{mechanism} failure was reported by an "
+                        "unverified Authentication-Results header."
+                    )
 
         if return_path_domain and sender_domain:
             if return_path_domain != sender_domain:
@@ -106,6 +124,9 @@ class HeaderAnalyzer:
             "spf": spf,
             "dkim": dkim,
             "dmarc": dmarc,
+            "authentication_results_trusted": (
+                authentication_results_trusted
+            ),
             "received_count": len(message.get_all("Received", [])),
-            "findings": findings
+            "findings": findings,
         }

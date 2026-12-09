@@ -48,3 +48,25 @@ def test_empty_email():
 def test_invalid_input_type():
     with pytest.raises(TypeError):
         HeaderAnalyzer.analyze(None)
+
+def test_authentication_results_are_untrusted_by_default():
+    raw_email = """\
+From: security@example.com
+Message-ID: <test@example.com>
+Authentication-Results: mx.example.com; spf=fail; dkim=pass; dmarc=fail
+
+Hello.
+"""
+
+    result = HeaderAnalyzer.analyze(raw_email)
+
+    assert result["spf"] == "fail"
+    assert result["dkim"] == "pass"
+    assert result["dmarc"] == "fail"
+
+    assert result["authentication_results_trusted"] is False
+
+    assert any(
+        "provenance is unverified" in finding
+        for finding in result["findings"]
+    )

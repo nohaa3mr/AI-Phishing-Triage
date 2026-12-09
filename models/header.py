@@ -34,6 +34,7 @@ class HeaderAnalysis(BaseModel):
     spf: AuthenticationStatus = "not_found"
     dkim: AuthenticationStatus = "not_found"
     dmarc: AuthenticationStatus = "not_found"
+    authentication_results_trusted: bool = False
 
     received_count: int = Field(default=0, ge=0)
     findings: list[str] = Field(default_factory=list)

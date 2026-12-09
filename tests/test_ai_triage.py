@@ -107,3 +107,60 @@ def test_ai_triage_calls_client(sample_report):
     sent_context = mock_client.generate_triage.call_args.args[0]
     assert "email_body" not in sent_context
 
+def test_context_marks_authentication_as_unverified(sample_report):
+    context = AITriage._build_context(sample_report)
+
+    assert context["authentication_evidence_reliability"].startswith(
+        "unverified"
+    )
+
+
+def test_context_includes_received_count(sample_report):
+    sample_report["headers"]["received_count"] = 0
+
+    context = AITriage._build_context(sample_report)
+
+    assert context["header_analysis"]["received_count"] == 0
+
+
+def test_context_detects_missing_received_headers(sample_report):
+    sample_report["headers"]["received_count"] = 0
+
+    context = AITriage._build_context(sample_report)
+
+    assert any(
+        "No Received headers" in gap
+        for gap in context["investigation_gaps"]
+    )
+
+
+def test_context_identifies_private_ip(sample_report):
+    sample_report["urls"]["urls"][0]["url"] = (
+        "http://192.168.1.10/login"
+    )
+
+    context = AITriage._build_context(sample_report)
+
+    url = context["url_analysis"]["urls"][0]
+
+    assert url["is_private_ip"] is True
+    assert url["url"] == "http://192.168.1.10"
+
+
+def test_context_identifies_public_ip(sample_report):
+    sample_report["urls"]["urls"][0]["url"] = (
+        "https://8.8.8.8/example"
+    )
+
+    context = AITriage._build_context(sample_report)
+
+    url = context["url_analysis"]["urls"][0]
+
+    assert url["is_private_ip"] is False
+
+
+def test_context_rejects_invalid_url_list(sample_report):
+    sample_report["urls"]["urls"] = "invalid"
+
+    with pytest.raises(ValueError):
+        AITriage._build_context(sample_report)

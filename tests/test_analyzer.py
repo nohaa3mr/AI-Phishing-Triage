@@ -81,8 +81,11 @@ Verify your account here: http://192.168.1.10/login
     assert result["headers"]["sender_mismatch"] is True
     assert result["urls"]["url_count"] == 1
     assert result["urls"]["suspicious_count"] == 1
-    assert result["risk"]["score"] == 75
-    assert result["risk"]["risk_level"] == "Critical"
+    assert result["risk"]["score"] == 45
+    assert result["risk"]["risk_level"] == "Medium"
+    assert result["headers"]["spf"] == "fail"
+    assert result["headers"]["dmarc"] == "fail"
+    assert result["headers"]["authentication_results_trusted"] is False
 
 
 def test_safe_email_analysis():
