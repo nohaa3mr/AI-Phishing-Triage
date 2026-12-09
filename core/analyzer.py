@@ -1,3 +1,5 @@
+from integrations.virustotal_client import VirusTotalClient
+from models.virustotal import VirusTotalAnalysis, VirusTotalURLResult
 from core.email_parser import EmailParser
 from core.header_analyzer import HeaderAnalyzer
 from core.url_analyzer import URLAnalyzer
@@ -17,12 +19,14 @@ class PhishingAnalyzer:
 
     @classmethod
     def analyze(
-        cls,
-        raw_email: str,
-        *,
-        include_ai: bool = False,
-        ai_triage=None
-    ) -> dict:
+    cls,
+    raw_email: str,
+    *,
+    include_ai: bool = False,
+    ai_triage=None,
+    include_virustotal: bool = False,
+    virustotal_client=None,
+) -> dict:
 
         if not isinstance(raw_email, str):
             raise TypeError("Email content must be a string.")
@@ -35,7 +39,23 @@ class PhishingAnalyzer:
         header_results = HeaderAnalyzer.analyze(raw_email)
 
         url_results = URLAnalyzer.analyze_email(parsed_email.body)
+        virustotal_results = VirusTotalAnalysis( enabled=include_virustotal )
 
+        if include_virustotal:
+         vt_client = virustotal_client or VirusTotalClient()
+  
+        for item in url_results["urls"]:
+          if not item["valid"]:
+            continue
+
+        vt_result = vt_client.lookup_url(item["url"])
+
+        virustotal_results.results.append(
+            VirusTotalURLResult(
+                url=item["url"],
+                **vt_result
+            )
+        )
         risk_results = RiskEngine.calculate(
             header_results,
             url_results
@@ -54,6 +74,7 @@ class PhishingAnalyzer:
             headers=HeaderAnalysis(**header_results),
             urls=URLAnalysis(**url_results),
             risk=RiskAssessment(**risk_results),
+            virustotal=virustotal_results,
         )
 
         if include_ai:
@@ -72,5 +93,4 @@ class PhishingAnalyzer:
                 report.ai_triage = None
                 report.ai_triage_status = "failed"
 
-        # Step 7: Return the complete report.
         return report.model_dump()
