@@ -39,23 +39,36 @@ class PhishingAnalyzer:
         header_results = HeaderAnalyzer.analyze(raw_email)
 
         url_results = URLAnalyzer.analyze_email(parsed_email.body)
-        virustotal_results = VirusTotalAnalysis( enabled=include_virustotal )
+
+        # Optional VirusTotal analysis
+        virustotal_results = VirusTotalAnalysis(
+            enabled=include_virustotal
+        )
 
         if include_virustotal:
-         vt_client = virustotal_client or VirusTotalClient()
-  
-        for item in url_results["urls"]:
-          if not item["valid"]:
-            continue
-
-        vt_result = vt_client.lookup_url(item["url"])
-
-        virustotal_results.results.append(
-            VirusTotalURLResult(
-                url=item["url"],
-                **vt_result
+            vt_client = (
+                virustotal_client
+                if virustotal_client is not None
+                else VirusTotalClient()
             )
-        )
+
+            for item in url_results["urls"]:
+                if not item["valid"]:
+                    continue
+
+                try:
+                    vt_result = vt_client.lookup_url(item["url"])
+
+                    virustotal_results.results.append(
+                        VirusTotalURLResult(
+                            url=item["url"],
+                            **vt_result
+                        )
+                    )
+                except (ValueError, TypeError):
+                    continue
+
+        # Calculate deterministic risk
         risk_results = RiskEngine.calculate(
             header_results,
             url_results
