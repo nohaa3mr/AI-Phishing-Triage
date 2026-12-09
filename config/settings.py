@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     debug: bool = False
 
     
-    database_url: str = f"sqlite:///{BASE_DIR / 'phishing_triage.db'}"
+    database_url: str
 
     openai_model: str = "gpt-4.1-mini"
 

@@ -15,3 +15,5 @@ beautifulsoup4
 sqlalchemy
 pandas
 pytest
+psycopg[binary]
+alembic
