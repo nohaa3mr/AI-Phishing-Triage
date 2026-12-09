@@ -9,6 +9,7 @@ VirusTotalStatus = Literal[
     "not_configured",
     "rate_limited",
     "error",
+    "skipped_privacy",
 ]
 
 

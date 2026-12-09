@@ -1,6 +1,7 @@
 
 import base64
-from urllib.parse import urlsplit
+import re
+from urllib.parse import parse_qsl, urlsplit
 
 import requests
 
@@ -10,37 +11,114 @@ from config.settings import settings
 class VirusTotalClient:
     BASE_URL = "https://www.virustotal.com/api/v3/urls"
 
+    SENSITIVE_PATH_PARTS = {
+        "reset",
+        "reset-password",
+        "password-reset",
+        "verify",
+        "verification",
+        "session",
+        "sessions",
+        "token",
+        "auth",
+    }
+
     def __init__(self, api_key=None, timeout=15):
-     self.api_key = (
-        settings.virustotal_api_key
-        if api_key is None
-        else api_key
-    )
-     self.timeout = timeout
-     self.session = requests.Session()
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or timeout <= 0
+        ):
+            raise ValueError("Timeout must be a positive number.")
+
+        self.api_key = (
+            settings.virustotal_api_key
+            if api_key is None
+            else api_key
+        )
+
+        self.timeout = timeout
+        self.session = requests.Session()
 
     @staticmethod
-    def _encode_url(url: str) -> str:
-        """Encode a URL as required by VirusTotal's URL report endpoint."""
+    def _validate_url(url):
+        if not isinstance(url, str) or not url:
+            raise ValueError("URL must be a non-empty string.")
+
+        if any(ord(char) < 32 or char.isspace() for char in url):
+            raise ValueError("URL contains invalid whitespace or control characters.")
+
+        try:
+            parsed = urlsplit(url)
+
+            if parsed.scheme.lower() not in {"http", "https"}:
+                raise ValueError("Only HTTP and HTTPS URLs are supported.")
+
+            if not parsed.hostname:
+                raise ValueError("URL must contain a hostname.")
+
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("URLs containing credentials are not allowed.")
+
+            # Accessing port validates malformed port values.
+            _ = parsed.port
+
+        except ValueError as exc:
+            raise ValueError("Invalid URL format.") from exc
+
+    @classmethod
+    def _contains_sensitive_data(cls, url):
+        parsed = urlsplit(url)
+
+        # Do not disclose query strings or fragments to VirusTotal.
+        if parsed.query or parsed.fragment:
+            return True
+
+        path_parts = {
+            part.lower()
+            for part in parsed.path.split("/")
+            if part
+        }
+
+        if path_parts & cls.SENSITIVE_PATH_PARTS:
+            return True
+
+        # Conservatively reject long opaque-looking path segments.
+        for part in path_parts:
+            if len(part) >= 32 and re.fullmatch(
+                r"[A-Za-z0-9_-]+",
+                part
+            ):
+                return True
+
+        return False
+
+    @staticmethod
+    def _encode_url(url):
         return base64.urlsafe_b64encode(
             url.encode("utf-8")
         ).decode("ascii").rstrip("=")
 
     @staticmethod
-    def _validate_url(url: str) -> None:
-        if not isinstance(url, str) or not url.strip():
-            raise ValueError("URL cannot be empty.")
+    def _valid_non_negative_int(value):
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value >= 0
+        )
 
-        parsed = urlsplit(url.strip())
+    def lookup_url(self, url):
+        # Validate before making any external request.
+        self._validate_url(url)
 
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError("Only valid HTTP and HTTPS URLs are supported.")
-
-        if parsed.username or parsed.password:
-            raise ValueError("URLs containing credentials are not supported.")
-
-    def lookup_url(self, url: str) -> dict:
-        """Retrieve an existing VirusTotal URL report."""
+        if self._contains_sensitive_data(url):
+            return {
+                "status": "skipped_privacy",
+                "message": (
+                    "URL was not submitted because it may contain "
+                    "sensitive information."
+                ),
+            }
 
         if not self.api_key:
             return {
@@ -48,55 +126,21 @@ class VirusTotalClient:
                 "message": "VirusTotal API key is not configured.",
             }
 
-        self._validate_url(url)
-        encoded_url = self._encode_url(url.strip())
+        url_id = self._encode_url(url)
+        endpoint = f"{self.BASE_URL}/{url_id}"
 
-        headers = {"x-apikey": self.api_key}
-        endpoint = f"{self.BASE_URL}/{encoded_url}"
+        headers = {
+            "x-apikey": self.api_key,
+            "Accept": "application/json",
+        }
 
         try:
             response = self.session.get(
                 endpoint,
                 headers=headers,
                 timeout=self.timeout,
+                allow_redirects=False,
             )
-
-            if response.status_code == 404:
-                return {
-                    "status": "not_found",
-                    "message": "No existing VirusTotal report was found.",
-                }
-
-            if response.status_code == 401:
-                return {
-                    "status": "error",
-                    "message": "VirusTotal API key was rejected.",
-                }
-
-            if response.status_code == 429:
-                return {
-                    "status": "rate_limited",
-                    "message": "VirusTotal API rate limit reached.",
-                }
-
-            response.raise_for_status()
-            payload = response.json()
-
-            attributes = payload.get("data", {}).get("attributes", {})
-            stats = attributes.get("last_analysis_stats", {})
-
-            return {
-                "status": "completed",
-                "malicious": stats.get("malicious", 0),
-                "suspicious": stats.get("suspicious", 0),
-                "harmless": stats.get("harmless", 0),
-                "undetected": stats.get("undetected", 0),
-                "reputation": attributes.get("reputation", 0),
-                "last_analysis_date": attributes.get("last_analysis_date"),
-                "permalink": (
-                    f"https://www.virustotal.com/gui/url/{encoded_url}"
-                ),
-            }
 
         except requests.Timeout:
             return {
@@ -104,14 +148,131 @@ class VirusTotalClient:
                 "message": "VirusTotal request timed out.",
             }
 
+        except requests.ConnectionError:
+            return {
+                "status": "error",
+                "message": "Could not connect to VirusTotal.",
+            }
+
         except requests.RequestException:
             return {
                 "status": "error",
-                "message": "Could not communicate with VirusTotal.",
+                "message": "VirusTotal request failed.",
             }
 
+        if response.status_code == 404:
+            return {
+                "status": "not_found",
+                "message": "No existing VirusTotal report was found.",
+            }
+
+        if response.status_code in (401, 403):
+            return {
+                "status": "error",
+                "message": "VirusTotal rejected the API key or request.",
+            }
+
+        if response.status_code == 429:
+            return {
+                "status": "rate_limited",
+                "message": "VirusTotal API rate limit reached.",
+            }
+
+        if 300 <= response.status_code < 400:
+            return {
+                "status": "error",
+                "message": "Unexpected redirect from VirusTotal.",
+            }
+
+        if response.status_code >= 500:
+            return {
+                "status": "error",
+                "message": "VirusTotal service is temporarily unavailable.",
+            }
+
+        if response.status_code != 200:
+            return {
+                "status": "error",
+                "message": (
+                    f"VirusTotal returned HTTP {response.status_code}."
+                ),
+            }
+
+        try:
+            payload = response.json()
         except ValueError:
             return {
                 "status": "error",
-                "message": "VirusTotal returned an invalid response.",
+                "message": "VirusTotal returned invalid JSON.",
             }
+
+        if not isinstance(payload, dict):
+            return {
+                "status": "error",
+                "message": "VirusTotal returned an unexpected response.",
+            }
+
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            return {
+                "status": "error",
+                "message": "VirusTotal response is missing report data.",
+            }
+
+        attributes = data.get("attributes")
+        if not isinstance(attributes, dict):
+            return {
+                "status": "error",
+                "message": "VirusTotal response is missing report attributes.",
+            }
+
+        stats = attributes.get("last_analysis_stats")
+        if not isinstance(stats, dict):
+            stats = {}
+
+        stat_names = (
+            "malicious",
+            "suspicious",
+            "harmless",
+            "undetected",
+        )
+
+        parsed_stats = {}
+
+        for name in stat_names:
+            value = stats.get(name, 0)
+
+            if not self._valid_non_negative_int(value):
+                return {
+                    "status": "error",
+                    "message": "VirusTotal returned invalid analysis statistics.",
+                }
+
+            parsed_stats[name] = value
+
+        reputation = attributes.get("reputation", 0)
+
+        if (
+            not isinstance(reputation, int)
+            or isinstance(reputation, bool)
+        ):
+            reputation = 0
+
+        last_analysis_date = attributes.get("last_analysis_date")
+
+        if (
+            not isinstance(last_analysis_date, int)
+            or isinstance(last_analysis_date, bool)
+        ):
+            last_analysis_date = None
+
+        return {
+            "status": "completed",
+            **parsed_stats,
+            "reputation": reputation,
+            "last_analysis_date": last_analysis_date,
+            "permalink": (
+                f"https://www.virustotal.com/gui/url/{url_id}"
+            ),
+            "message": None,
+        }
