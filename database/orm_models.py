@@ -273,6 +273,11 @@ class AnalysisRun(Base):
         back_populates="analysis_run",
         cascade="all, delete-orphan",
     )
+    
+    ioc_records: Mapped[list["IOCRecord"]] = relationship(
+    back_populates="analysis_run",
+    cascade="all, delete-orphan",
+)
 
 
 class Finding(Base):
