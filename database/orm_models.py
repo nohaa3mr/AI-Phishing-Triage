@@ -34,7 +34,6 @@ class User(Base):
             "role IN ('admin', 'analyst')",
             name="ck_users_role",
         ),
-        Index("ix_users_email", "email"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -199,15 +198,20 @@ class AnalysisRun(Base):
     __tablename__ = "analysis_runs"
 
     __table_args__ = (
-        CheckConstraint(
-            "risk_score >= 0 AND risk_score <= 100",
-            name="ck_analysis_runs_risk_score",
-        ),
-        CheckConstraint(
-            "risk_level IN ('Low', 'Medium', 'High', 'Critical')",
-            name="ck_analysis_runs_risk_level",
-        ),
-        Index("ix_analysis_runs_analyzed_at", "analyzed_at"),
+
+    CheckConstraint(
+        "risk_score >= 0 AND risk_score <= 100",
+        name="ck_analysis_runs_risk_score",
+    ),
+    CheckConstraint(
+        "risk_level IN ('Low', 'Medium', 'High', 'Critical')",
+        name="ck_analysis_runs_risk_level",
+    ),
+    CheckConstraint(
+        "ai_triage_status IN ('not_requested', 'completed', 'failed')",
+        name="ck_analysis_runs_ai_status",
+    ),
+    Index("ix_analysis_runs_analyzed_at", "analyzed_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -310,6 +314,13 @@ class AITriageRecord(Base):
     """Optional AI-assisted triage output."""
 
     __tablename__ = "ai_triage_results"
+    
+    __table_args__ = (
+    CheckConstraint(
+        "confidence IN ('low', 'medium', 'high')",
+        name="ck_ai_triage_confidence",
+    ),
+)
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
