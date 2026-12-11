@@ -13,6 +13,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -198,20 +199,19 @@ class AnalysisRun(Base):
     __tablename__ = "analysis_runs"
 
     __table_args__ = (
-
-    CheckConstraint(
-        "risk_score >= 0 AND risk_score <= 100",
-        name="ck_analysis_runs_risk_score",
-    ),
-    CheckConstraint(
-        "risk_level IN ('Low', 'Medium', 'High', 'Critical')",
-        name="ck_analysis_runs_risk_level",
-    ),
-    CheckConstraint(
-        "ai_triage_status IN ('not_requested', 'completed', 'failed')",
-        name="ck_analysis_runs_ai_status",
-    ),
-    Index("ix_analysis_runs_analyzed_at", "analyzed_at"),
+        CheckConstraint(
+            "risk_score >= 0 AND risk_score <= 100",
+            name="ck_analysis_runs_risk_score",
+        ),
+        CheckConstraint(
+            "risk_level IN ('Low', 'Medium', 'High', 'Critical')",
+            name="ck_analysis_runs_risk_level",
+        ),
+        CheckConstraint(
+            "ai_triage_status IN ('not_requested', 'completed', 'failed')",
+            name="ck_analysis_runs_ai_status",
+        ),
+        Index("ix_analysis_runs_analyzed_at", "analyzed_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -273,9 +273,13 @@ class AnalysisRun(Base):
         back_populates="analysis_run",
         cascade="all, delete-orphan",
     )
-    
+
     ioc_records: Mapped[list["IOCRecord"]] = relationship(
-    back_populates="analysis_run",
+        back_populates="analysis_run",
+        cascade="all, delete-orphan",
+    )
+    enrichment_records: Mapped[list["IOCEnrichmentRecord"]] = relationship(
+    back_populates="ioc_record",
     cascade="all, delete-orphan",
 )
 
@@ -307,7 +311,6 @@ class Finding(Base):
     )
 
     severity: Mapped[str | None] = mapped_column(String(20))
-
     points: Mapped[int | None] = mapped_column(Integer)
 
     analysis_run: Mapped["AnalysisRun"] = relationship(
@@ -319,13 +322,13 @@ class AITriageRecord(Base):
     """Optional AI-assisted triage output."""
 
     __tablename__ = "ai_triage_results"
-    
+
     __table_args__ = (
-    CheckConstraint(
-        "confidence IN ('low', 'medium', 'high')",
-        name="ck_ai_triage_confidence",
-    ),
-)
+        CheckConstraint(
+            "confidence IN ('low', 'medium', 'high')",
+            name="ck_ai_triage_confidence",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -457,4 +460,130 @@ class AuditLog(Base):
         DateTime(timezone=True),
         nullable=False,
         default=utc_now,
+    )
+
+
+class IOCRecord(Base):
+    """An indicator of compromise extracted during an analysis run."""
+
+    __tablename__ = "ioc_records"
+
+    __table_args__ = (
+        CheckConstraint(
+            "ioc_type IN ('url', 'domain', 'ip', 'email', 'md5', 'sha1', 'sha256')",
+            name="ck_ioc_records_type",
+        ),
+        UniqueConstraint(
+            "analysis_run_id",
+            "ioc_type",
+            "normalized_value",
+            name="uq_ioc_per_analysis",
+        ),
+        Index("ix_ioc_records_normalized_value", "normalized_value"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    analysis_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysis_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    ioc_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    value: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    normalized_value: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    source: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+    )
+
+    analysis_run: Mapped["AnalysisRun"] = relationship(
+        back_populates="ioc_records",
+    )
+class IOCEnrichmentRecord(Base):
+    """External threat intelligence result for an IOC."""
+
+    __tablename__ = "ioc_enrichment_records"
+
+    __table_args__ = (
+        CheckConstraint(
+            "provider IN ('virustotal')",
+            name="ck_ioc_enrichment_provider",
+        ),
+        CheckConstraint(
+            "status IN ('completed', 'not_found', 'not_configured', "
+            "'skipped_privacy', 'rate_limited', 'error')",
+            name="ck_ioc_enrichment_status",
+        ),
+        Index(
+            "ix_ioc_enrichment_ioc_created",
+            "ioc_record_id",
+            "checked_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    ioc_record_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ioc_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    provider: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+    )
+
+    malicious: Mapped[int | None] = mapped_column(Integer)
+    suspicious: Mapped[int | None] = mapped_column(Integer)
+    harmless: Mapped[int | None] = mapped_column(Integer)
+    undetected: Mapped[int | None] = mapped_column(Integer)
+
+    reputation: Mapped[int | None] = mapped_column(Integer)
+
+    last_analysis_date: Mapped[int | None] = mapped_column(Integer)
+
+    permalink: Mapped[str | None] = mapped_column(Text)
+
+    message: Mapped[str | None] = mapped_column(Text)
+
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+    )
+
+    ioc_record: Mapped["IOCRecord"] = relationship(
+        back_populates="enrichment_records",
     )
