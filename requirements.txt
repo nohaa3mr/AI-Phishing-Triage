@@ -17,3 +17,4 @@ pandas
 pytest
 psycopg[binary]
 alembic
+argon2-cffi
