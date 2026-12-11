@@ -10,8 +10,8 @@ def adapt_analysis_report(report: dict[str, Any]) -> dict[str, Any]:
     urls = report.get("urls", {})
     virustotal = report.get("virustotal", {})
     ai = report.get("ai_triage")
+    iocs = report.get("iocs", [])
 
-    # Index VirusTotal results by URL.
     vt_results = {
         item["url"]: item
         for item in virustotal.get("results", [])
@@ -78,6 +78,15 @@ def adapt_analysis_report(report: dict[str, Any]) -> dict[str, Any]:
             "risk_level": risk["risk_level"],
             "findings": adapted_findings,
             "urls": adapted_urls,
+            "iocs": [
+                {
+                    "ioc_type": item["ioc_type"],
+                    "value": item["value"],
+                    "normalized_value": item["normalized_value"],
+                    "source": item["source"],
+                }
+                for item in iocs
+            ],
             "ai_triage": adapted_ai,
             "ai_triage_status": report.get(
                 "ai_triage_status", "not_requested"

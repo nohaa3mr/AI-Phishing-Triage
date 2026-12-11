@@ -278,10 +278,6 @@ class AnalysisRun(Base):
         back_populates="analysis_run",
         cascade="all, delete-orphan",
     )
-    enrichment_records: Mapped[list["IOCEnrichmentRecord"]] = relationship(
-    back_populates="ioc_record",
-    cascade="all, delete-orphan",
-)
 
 
 class Finding(Base):
@@ -522,6 +518,13 @@ class IOCRecord(Base):
     analysis_run: Mapped["AnalysisRun"] = relationship(
         back_populates="ioc_records",
     )
+
+    enrichment_records: Mapped[list["IOCEnrichmentRecord"]] = relationship(
+        back_populates="ioc_record",
+        cascade="all, delete-orphan",
+    )
+
+
 class IOCEnrichmentRecord(Base):
     """External threat intelligence result for an IOC."""
 
@@ -571,11 +574,9 @@ class IOCEnrichmentRecord(Base):
     undetected: Mapped[int | None] = mapped_column(Integer)
 
     reputation: Mapped[int | None] = mapped_column(Integer)
-
     last_analysis_date: Mapped[int | None] = mapped_column(Integer)
 
     permalink: Mapped[str | None] = mapped_column(Text)
-
     message: Mapped[str | None] = mapped_column(Text)
 
     checked_at: Mapped[datetime] = mapped_column(

@@ -14,6 +14,7 @@ from database.orm_models import (
     Finding,
     AITriageRecord,
     URLScanRecord,
+    IOCRecord,
     AuditLog,
 )
 
@@ -171,7 +172,34 @@ def save_analysis(
             )
             session.add(url_record)
 
-        # 7. Record the operation in the audit log.
+        # 7. Save extracted IOCs.
+        allowed_ioc_types = {
+            "url",
+            "domain",
+            "ip",
+            "email",
+            "md5",
+            "sha1",
+            "sha256",
+        }
+
+        for item in analysis_data.get("iocs", []):
+            ioc_type = item["ioc_type"]
+
+            if ioc_type not in allowed_ioc_types:
+                raise ValueError(f"Unsupported IOC type: {ioc_type}")
+
+            ioc_record = IOCRecord(
+                analysis_run_id=analysis.id,
+                ioc_type=ioc_type,
+                value=item["value"],
+                normalized_value=item["normalized_value"],
+                source=item["source"],
+            )
+            session.add(ioc_record)
+            
+           
+        # 8. Record the operation in the audit log.
         audit = AuditLog(
             user_id=user_id,
             action="analysis_saved",
@@ -184,11 +212,11 @@ def save_analysis(
                     analysis_data.get("findings", [])
                 ),
                 "url_count": len(analysis_data.get("urls", [])),
+                "ioc_count": len(analysis_data.get("iocs", [])),
             },
         )
         session.add(audit)
 
-        # 8. Commit all records together.
         session.commit()
 
         return investigation.id
