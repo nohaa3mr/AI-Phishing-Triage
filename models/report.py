@@ -1,7 +1,7 @@
 
 from typing import Literal
 from pydantic import BaseModel, Field
-
+from models.ioc import IOC
 from models.virustotal import VirusTotalAnalysis
 from models.email import EmailData
 from models.header import HeaderAnalysis
@@ -17,6 +17,7 @@ class AnalysisReport(BaseModel):
     headers: HeaderAnalysis
     urls: URLAnalysis
     risk: RiskAssessment
+    iocs: list[IOC] = Field(default_factory=list)
 
     ai_triage: AITriageResult | None = None
 
@@ -29,3 +30,4 @@ class AnalysisReport(BaseModel):
     virustotal: VirusTotalAnalysis = Field(
         default_factory=VirusTotalAnalysis
     )
+    
