@@ -14,23 +14,32 @@ from database.orm_models import (
     AITriageRecord,
     URLScanRecord,
     AuditLog,
+    IOCRecord,
 )
 from services.persistence_service import save_analyzer_report
 
 
+import os
+
 @pytest.fixture
 def db_session():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    database_url = os.getenv("TEST_DATABASE_URL")
 
-    @event.listens_for(engine, "connect")
-    def enable_foreign_keys(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+    if database_url:
+        engine = create_engine(database_url)
+    else:
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+
+    if not database_url:
+        @event.listens_for(engine, "connect")
+        def enable_foreign_keys(dbapi_connection, connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
     Base.metadata.create_all(engine)
 
@@ -48,7 +57,6 @@ def db_session():
         session.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
-
 
 @pytest.fixture
 def test_user(db_session):
@@ -116,6 +124,14 @@ def sample_report():
             "enabled": False,
             "results": [],
         },
+     "iocs": [
+    {
+        "ioc_type": "domain",
+        "value": "evil-example.com",
+        "normalized_value": "evil-example.com",
+        "source": "email_body",
+    }
+    ],
     }
 
 
@@ -163,6 +179,13 @@ def test_save_complete_analysis(
     assert "This is private email content." not in str(
         analysis.report_snapshot
     )
+    assert count_records(db_session, IOCRecord) == 1
+
+    ioc = db_session.scalar(select(IOCRecord))
+    assert ioc.ioc_type == "domain"
+    assert ioc.value == "evil-example.com"
+    assert ioc.normalized_value == "evil-example.com"
+    assert ioc.source == "email_body"
 
     url_record = db_session.scalar(select(URLScanRecord))
     assert url_record.url == "https://example.com/login"
