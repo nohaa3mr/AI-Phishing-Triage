@@ -3,7 +3,12 @@ import streamlit as st
 
 from core.analyzer import PhishingAnalyzer
 from integrations.gmail_client import GmailClient
-
+from sqlalchemy import select
+from database.connection import SessionLocal
+from database.orm_models import AnalysisRun, IOCRecord, IOCEnrichmentRecord
+from services.auth_service import authenticate_user
+from services.persistence_service import save_analyzer_report
+from services.ioc_enrichment_service import enrich_analysis_iocs
 
 
 st.set_page_config(
@@ -12,13 +17,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-
-
-
-
-# ==================================================
-# CUSTOM STYLING — CENTERED, HIGH-CONTRAST THEME
-# ==================================================
 
 st.markdown(
     """
@@ -211,6 +209,10 @@ DEFAULTS = {
     "analysis_source": None,
     "analysis_options": None,
     "gmail_connected": False,
+    "authenticated_user_id": None,
+    "authenticated_user_email": None,
+    "authenticated_user_role": None,
+    "investigation_id": None,
 }
 
 for key, value in DEFAULTS.items():
@@ -218,35 +220,123 @@ for key, value in DEFAULTS.items():
         st.session_state[key] = value
 
 
+# ==================================================
+# AUTHENTICATION
+# ==================================================
+
+def render_login():
+    st.title("PhishGuard Login")
+    st.caption("Sign in to access the investigation workspace.")
+
+    with st.form("login_form"):
+        email = st.text_input("Email")
+        password = st.text_input("Password", type="password")
+
+        submitted = st.form_submit_button(
+            "Sign in",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if submitted:
+        try:
+            with SessionLocal() as db:
+                user = authenticate_user(
+                    db,
+                    email=email,
+                    password=password,
+                )
+
+                if user:
+                    st.session_state.authenticated_user_id = user.id
+                    st.session_state.authenticated_user_email = user.email
+                    st.session_state.authenticated_user_role = user.role
+
+                    st.rerun()
+                else:
+                    st.error("Invalid email or password.")
+
+        except Exception:
+            st.error("Login failed. Check the database connection.")
+
+
+if not st.session_state.authenticated_user_id:
+    render_login()
+    st.stop()
+
 
 def analyze_email(raw_email, source, include_ai, include_virustotal):
-    """Run the existing analysis pipeline."""
+    """Analyze an email, save it, then enrich persisted IOCs when enabled."""
+
+    user_id = st.session_state.authenticated_user_id
+    if user_id is None:
+        st.error("Please sign in before starting an investigation.")
+        return
 
     try:
         with st.spinner("Analyzing email security..."):
-
             result = PhishingAnalyzer.analyze(
                 raw_email,
                 include_ai=include_ai,
                 include_virustotal=include_virustotal,
             )
 
+        # Persist the report first. A VirusTotal failure must not undo this save.
+        with SessionLocal() as db:
+            investigation_id = save_analyzer_report(
+                db,
+                user_id=user_id,
+                report=result,
+            )
+
         st.session_state.analysis_result = result
         st.session_state.analysis_source = source
-
+        st.session_state.investigation_id = investigation_id
         st.session_state.analysis_options = {
             "include_ai": include_ai,
             "include_virustotal": include_virustotal,
         }
 
-        st.success("Investigation completed successfully.")
+        st.success("Investigation analyzed and saved successfully.")
 
-    except Exception:
+        if include_virustotal:
+            try:
+                with st.spinner("Enriching saved indicators with VirusTotal..."):
+                    with SessionLocal() as db:
+                        analysis_run_id = db.scalar(
+                            select(AnalysisRun.id)
+                            .where(AnalysisRun.investigation_id == investigation_id)
+                            .order_by(AnalysisRun.created_at.desc())
+                        )
+
+                        if analysis_run_id is None:
+                            st.warning(
+                                "The investigation was saved, but its analysis run "
+                                "could not be located for IOC enrichment."
+                            )
+                        else:
+                            enrichment_records = enrich_analysis_iocs(
+                                db,
+                                analysis_run_id,
+                            )
+                            st.success(
+                                f"IOC enrichment finished: {len(enrichment_records)} "
+                                "indicator result(s) saved."
+                            )
+            except Exception as exc:
+                st.warning(
+                    "The investigation was saved, but VirusTotal enrichment failed. "
+                    "You can still review the analysis."
+                )
+                # Keep technical details in the terminal, not in the user interface.
+                print(f"IOC enrichment error: {exc}")
+
+    except Exception as exc:
         st.error(
-            "Analysis failed. Check the terminal logs "
-            "for the technical error."
+            "Analysis or database persistence failed. "
+            "Check the terminal logs for the technical error."
         )
-
+        print(f"Analysis/persistence error: {exc}")
 
 def risk_color(level):
     colors = {
@@ -305,15 +395,31 @@ def render_ai_report(ai_result):
                 st.write(f"• {item}")
 
 
-# ==================================================
-# SIDEBAR
-# ==================================================
 
 with st.sidebar:
 
     st.markdown("##  PhishGuard")
 
     st.caption("AI-powered email security investigation")
+
+    st.markdown("### Signed in")
+    st.write(st.session_state.authenticated_user_email or "Unknown user")
+    st.caption(f"Role: {st.session_state.authenticated_user_role or 'Unknown'}")
+
+    if st.button("Logout", use_container_width=True):
+        for key in (
+            "authenticated_user_id",
+            "authenticated_user_email",
+            "authenticated_user_role",
+            "analysis_result",
+            "analysis_source",
+            "analysis_options",
+            "investigation_id",
+        ):
+            st.session_state[key] = None
+        st.session_state.gmail_emails = []
+        st.session_state.gmail_connected = False
+        st.rerun()
 
     st.divider()
 
@@ -691,6 +797,78 @@ with report_tab:
         )
 
         report_options = st.session_state.analysis_options or {}
+
+        # Persisted IOC enrichment results (separate from the analyzer's URL summary).
+        st.markdown("#### Persisted IOC threat intelligence")
+        investigation_id = st.session_state.investigation_id
+
+        if investigation_id:
+            try:
+                with SessionLocal() as db:
+                    analysis_run_id = db.scalar(
+                        select(AnalysisRun.id)
+                        .where(AnalysisRun.investigation_id == investigation_id)
+                        .order_by(AnalysisRun.created_at.desc())
+                    )
+
+                    persisted_rows = []
+                    if analysis_run_id is not None:
+                        rows = db.execute(
+                            select(
+                                IOCRecord.ioc_type,
+                                IOCRecord.value,
+                                IOCEnrichmentRecord.provider,
+                                IOCEnrichmentRecord.status,
+                                IOCEnrichmentRecord.malicious,
+                                IOCEnrichmentRecord.suspicious,
+                                IOCEnrichmentRecord.harmless,
+                                IOCEnrichmentRecord.undetected,
+                                IOCEnrichmentRecord.reputation,
+                                IOCEnrichmentRecord.permalink,
+                                IOCEnrichmentRecord.message,
+                            )
+                            .join(
+                                IOCEnrichmentRecord,
+                                IOCEnrichmentRecord.ioc_record_id == IOCRecord.id,
+                            )
+                            .where(IOCRecord.analysis_run_id == analysis_run_id)
+                            .order_by(IOCRecord.created_at, IOCEnrichmentRecord.checked_at)
+                        ).all()
+                        persisted_rows = [dict(row._mapping) for row in rows]
+
+                if not persisted_rows:
+                    st.info(
+                        "No persisted IOC enrichment results are available for this investigation."
+                    )
+                else:
+                    for index, item in enumerate(persisted_rows, start=1):
+                        label = (
+                            f"{item['ioc_type'].upper()} — {item['value']} "
+                            f"({item['status']})"
+                        )
+                        with st.expander(label):
+                            st.write("**Provider:**", item["provider"])
+                            st.write("**Status:**", item["status"])
+
+                            if item["status"] == "completed":
+                                c1, c2, c3, c4 = st.columns(4)
+                                c1.metric("Malicious", item["malicious"] or 0)
+                                c2.metric("Suspicious", item["suspicious"] or 0)
+                                c3.metric("Harmless", item["harmless"] or 0)
+                                c4.metric("Undetected", item["undetected"] or 0)
+                                st.write("**Reputation:**", item["reputation"])
+
+                                if item["permalink"]:
+                                    st.markdown(
+                                        f"[Open VirusTotal report]({item['permalink']})"
+                                    )
+                            elif item["message"]:
+                                st.info(item["message"])
+            except Exception as exc:
+                st.warning("Could not load persisted IOC enrichment results.")
+                print(f"IOC report loading error: {exc}")
+        else:
+            st.info("This report does not have a saved investigation ID.")
 
         st.divider()
 

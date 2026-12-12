@@ -12,11 +12,13 @@ from database.orm_models import (
     AnalysisRun,
     Finding,
     AITriageRecord,
+    IOCEnrichmentRecord,
     URLScanRecord,
     AuditLog,
     IOCRecord,
 )
 from services.persistence_service import save_analyzer_report
+from services.ioc_enrichment_service import enrich_analysis_iocs
 
 
 import os
@@ -229,3 +231,167 @@ def test_transaction_rolls_back_on_invalid_risk_score(
     assert count_records(db_session, Investigation) == 0
     assert count_records(db_session, AnalysisRun) == 0
     assert count_records(db_session, AuditLog) == 0
+
+
+class FakeVirusTotalClient:
+    def __init__(self):
+        self.calls = []
+
+    def _result(self, method, value):
+        self.calls.append((method, value))
+
+        return {
+            "status": "completed",
+            "malicious": 2,
+            "suspicious": 1,
+            "harmless": 10,
+            "undetected": 5,
+            "reputation": -3,
+            "last_analysis_date": 1796800000,
+            "permalink": "https://www.virustotal.com/gui/test",
+            "message": None,
+        }
+
+    def lookup_url(self, value):
+        return self._result("url", value)
+
+    def lookup_domain(self, value):
+        return self._result("domain", value)
+
+    def lookup_ip(self, value):
+        return self._result("ip", value)
+
+    def lookup_hash(self, value):
+        return self._result("hash", value)
+
+
+def test_enrichment_routes_supported_iocs(
+    db_session,
+    test_user,
+    sample_report,
+):
+    investigation_id = save_analyzer_report(
+        db_session,
+        user_id=test_user.id,
+        report=sample_report,
+    )
+
+    analysis = db_session.scalar(select(AnalysisRun))
+
+    indicators = [
+        ("url", "https://bad.example/login"),
+        ("ip", "192.0.2.10"),
+        ("md5", "a" * 32),
+        ("sha1", "b" * 40),
+        ("sha256", "c" * 64),
+        ("email", "attacker@example.com"),
+    ]
+
+    for ioc_type, value in indicators:
+        db_session.add(
+            IOCRecord(
+                analysis_run_id=analysis.id,
+                ioc_type=ioc_type,
+                value=value,
+                normalized_value=value,
+                source="test",
+            )
+        )
+
+    db_session.commit()
+
+    client = FakeVirusTotalClient()
+
+    records = enrich_analysis_iocs(
+        db_session,
+        analysis.id,
+        client=client,
+    )
+
+    assert len(records) == 6  # Existing domain + five supported indicators
+
+    assert len(client.calls) == 6
+    assert ("domain", "evil-example.com") in client.calls
+    assert ("url", "https://bad.example/login") in client.calls
+    assert ("ip", "192.0.2.10") in client.calls
+    assert ("hash", "a" * 32) in client.calls
+    assert ("hash", "b" * 40) in client.calls
+    assert ("hash", "c" * 64) in client.calls
+
+    assert all(
+        value != "attacker@example.com"
+        for _, value in client.calls
+    )
+
+    saved = db_session.scalars(
+        select(IOCEnrichmentRecord)
+    ).all()
+
+    assert len(saved) == 6
+    assert all(record.provider == "virustotal" for record in saved)
+    assert all(record.status == "completed" for record in saved)
+
+
+def test_enrichment_persists_virustotal_results(
+    db_session,
+    test_user,
+    sample_report,
+):
+    save_analyzer_report(
+        db_session,
+        user_id=test_user.id,
+        report=sample_report,
+    )
+
+    analysis = db_session.scalar(select(AnalysisRun))
+    client = FakeVirusTotalClient()
+
+    records = enrich_analysis_iocs(
+        db_session,
+        analysis.id,
+        client=client,
+    )
+
+    assert len(records) == 1
+
+    saved = db_session.scalar(
+        select(IOCEnrichmentRecord)
+    )
+
+    assert saved.status == "completed"
+    assert saved.malicious == 2
+    assert saved.suspicious == 1
+    assert saved.harmless == 10
+    assert saved.undetected == 5
+    assert saved.reputation == -3
+    assert saved.last_analysis_date == 1796800000
+    assert saved.permalink == "https://www.virustotal.com/gui/test"
+
+
+def test_enrichment_handles_invalid_indicator(
+    db_session,
+    test_user,
+    sample_report,
+):
+    save_analyzer_report(
+        db_session,
+        user_id=test_user.id,
+        report=sample_report,
+    )
+
+    analysis = db_session.scalar(select(AnalysisRun))
+
+    class InvalidClient:
+        def lookup_domain(self, value):
+            raise ValueError("Invalid domain.")
+
+    records = enrich_analysis_iocs(
+        db_session,
+        analysis.id,
+        client=InvalidClient(),
+    )
+
+    assert len(records) == 1
+    assert records[0].status == "error"
+    assert records[0].message == "Invalid indicator format."
+
