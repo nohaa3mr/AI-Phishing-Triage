@@ -82,6 +82,12 @@ class OTPChallenge(Base):
     """Temporary, hashed OTP challenge for signup and login."""
 
     __tablename__ = "otp_challenges"
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey("users.id", ondelete="CASCADE"),
+    nullable=True,
+    index=True,
+)
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -169,6 +175,12 @@ class Email(Base):
     investigations: Mapped[list["Investigation"]] = relationship(
         back_populates="email",
     )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey("users.id", ondelete="CASCADE"),
+    nullable=True,
+    index=True,
+)
 
 
 class Investigation(Base):
