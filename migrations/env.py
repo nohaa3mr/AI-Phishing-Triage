@@ -35,7 +35,7 @@ def run_migrations_online() -> None:
     """Run migrations using a live database connection."""
 
     connectable = create_engine(
-        config.get_main_option("sqlalchemy.url") or settings.database_url,
+        settings.database_url,
         poolclass=pool.NullPool,
         pool_pre_ping=True,
     )

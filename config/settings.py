@@ -29,5 +29,9 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-
+otp_secret: str = ""
+smtp_sender: str = ""
+smtp_app_password: str = ""
+smtp_server: str = "smtp.gmail.com"
+smtp_port: int = 587
 settings = Settings()

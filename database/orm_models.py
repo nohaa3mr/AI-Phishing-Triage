@@ -1,6 +1,6 @@
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import (
     Boolean,
@@ -78,6 +78,60 @@ class User(Base):
     )
 
 
+class OTPChallenge(Base):
+    """Temporary, hashed OTP challenge for signup and login."""
+
+    __tablename__ = "otp_challenges"
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey("users.id", ondelete="CASCADE"),
+    nullable=True,
+    index=True,
+)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+
+    password_hash: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    otp_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+
+    purpose: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    last_sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+    )
 class Email(Base):
     """Email metadata with optional encrypted content retention."""
 
@@ -121,6 +175,12 @@ class Email(Base):
     investigations: Mapped[list["Investigation"]] = relationship(
         back_populates="email",
     )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey("users.id", ondelete="CASCADE"),
+    nullable=True,
+    index=True,
+)
 
 
 class Investigation(Base):
